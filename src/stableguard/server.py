@@ -6,16 +6,19 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import FastAPI, UploadFile, Form, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 import uvicorn
 
-from stableguard.database import add_profile, get_recent_activity, init_db, remove_profile
+from stableguard.database import add_profile, get_profiles, get_recent_activity, init_db, remove_profile
 from stableguard.schemas import FrameRecord
 from stableguard.task_queue import submit
 
 app = FastAPI()
 init_db()
-FRAME_DIR = Path("frames")
-PROFILE_DIR = Path("profiles")
+FRAME_DIR = Path("data/object/frames")
+PROFILE_DIR = Path("data/object/profiles")
+STATIC_DIR = Path(__file__).parent / "static"
 
 
 @app.post("/frame/{camera_id}")
@@ -67,12 +70,28 @@ async def remove_horse_profile(horse_id: str):
     return {"status": "removed", "horse_id": horse_id}
 
 
+@app.get("/horse_profiles")
+async def list_horse_profiles():
+    """Return all registered horse profiles."""
+    profiles = get_profiles()
+    return [p.model_dump() for p in profiles]
+
+
 @app.get("/activity/{horse_id}")
-async def horse_activity(horse_id: str):
-    """Return activity records for a horse over the last 24 hours."""
-    since = datetime.now() - timedelta(hours=24)
+async def horse_activity(horse_id: str, hours: int = 24):
+    """Return activity records for a horse over the last N hours."""
+    since = datetime.now() - timedelta(hours=hours)
     records = get_recent_activity(horse_id, since.isoformat())
-    return {"horse_id": horse_id, "since": since.isoformat(), "records": records}
+    return {"horse_id": horse_id, "hours": hours, "since": since.isoformat(), "records": records}
+
+
+@app.get("/")
+async def index():
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+# Static file mounts must come last — they are catch-all
+app.mount("/photos", StaticFiles(directory="profiles", check_dir=False), name="photos")
 
 
 if __name__ == "__main__":
