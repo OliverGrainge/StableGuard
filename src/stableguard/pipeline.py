@@ -1,3 +1,4 @@
+import random
 from abc import ABC, abstractmethod
 
 from stableguard.database import get_profiles, write_record
@@ -49,7 +50,7 @@ class ClassifyBehaviour(Step):
 
     def run(self, record: FrameRecord) -> FrameRecord:
         # TODO: run behaviour classifier on crop / pose
-        record.behaviour = Behaviour.EATING
+        record.behaviour = random.choice(list(Behaviour))
         return record
 
 

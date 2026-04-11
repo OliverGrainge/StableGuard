@@ -1,6 +1,7 @@
 from dotenv import load_dotenv
 load_dotenv()
 
+import os
 from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -16,15 +17,16 @@ from stableguard.task_queue import submit
 
 app = FastAPI()
 init_db()
-FRAME_DIR = Path("data/object/frames")
-PROFILE_DIR = Path("data/object/profiles")
+DATA_DIR = Path(os.environ.get("STABLEGUARD_DATA_DIR", "data/object"))
+FRAME_DIR = DATA_DIR / "frames"
+PROFILE_DIR = DATA_DIR / "profiles"
 STATIC_DIR = Path(__file__).parent / "static"
 
 
 @app.post("/frame/{camera_id}")
-async def receive_frame(camera_id: str, file: UploadFile):
+async def receive_frame(camera_id: str, file: UploadFile, timestamp: str | None = None):
     """Receive a frame from an edge camera, save to disk, push to queue."""
-    timestamp = datetime.now()
+    timestamp = datetime.fromisoformat(timestamp) if timestamp else datetime.now()
 
     # Save frame to disk (the one disk write)
     path = FRAME_DIR / camera_id / timestamp.strftime("%Y-%m-%d")
@@ -91,7 +93,8 @@ async def index():
 
 
 # Static file mounts must come last — they are catch-all
-app.mount("/photos", StaticFiles(directory="profiles", check_dir=False), name="photos")
+PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/photos", StaticFiles(directory=str(PROFILE_DIR)), name="photos")
 
 
 if __name__ == "__main__":
