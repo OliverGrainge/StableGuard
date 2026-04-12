@@ -29,6 +29,10 @@ def init_db():
             timestamp TIMESTAMP NOT NULL,
             frame_path TEXT NOT NULL,
 
+            horse_detected BOOLEAN DEFAULT FALSE,
+            horse_bounding_box TEXT,
+            head_bounding_box TEXT,
+
             horse_id TEXT,
             behaviour TEXT,
 
@@ -84,16 +88,46 @@ def get_recent_activity(horse_id: str, since_iso: str) -> list[dict]:
     return [dict(row) for row in rows]
 
 
+def get_detections(limit: int = 20) -> list[dict]:
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute(
+        "SELECT frame_id, camera_id, timestamp, frame_path, "
+        "horse_detected, horse_bounding_box, head_bounding_box, horse_id, behaviour "
+        "FROM frame_events WHERE horse_detected = 1 "
+        "ORDER BY timestamp DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+    conn.close()
+    return [dict(row) for row in rows]
+
+
+def get_detection(frame_id: str) -> dict | None:
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    row = conn.execute(
+        "SELECT frame_id, camera_id, timestamp, frame_path, "
+        "horse_detected, horse_bounding_box, head_bounding_box, horse_id, behaviour "
+        "FROM frame_events WHERE frame_id = ?",
+        (frame_id,),
+    ).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
 def write_record(record):
     conn = sqlite3.connect(DB_PATH)
     conn.execute("""
         INSERT INTO frame_events
         (frame_id, camera_id, timestamp, frame_path,
+         horse_detected, horse_bounding_box, head_bounding_box,
          horse_id, behaviour)
-        VALUES (?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         record.frame_id, record.camera_id, record.timestamp.isoformat(),
         record.frame_path,
+        record.horse_detected, str(record.horse_bounding_box),
+        str(record.head_bounding_box),
         record.horse_id, record.behaviour,
     ))
     conn.commit()

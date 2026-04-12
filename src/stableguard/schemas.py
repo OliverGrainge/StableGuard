@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 class Behaviour(StrEnum):
     EATING = "eating"
+    DRINKING = "drinking"
     STANDING = "standing"
     WALKING = "walking"
     TROTTING = "trotting"
@@ -30,6 +31,13 @@ class FrameRecord(BaseModel):
     camera_id: str
     timestamp: datetime
     frame_path: str
+
+    # Set by DetectHorse
+    horse_detected: bool = False
+    horse_bounding_box: list[int] | None = None  # [x1, y1, x2, y2]
+
+    # Set by DetectHorseHead
+    head_bounding_box: list[int] | None = None  # [x1, y1, x2, y2]
 
     # Set by IdentifyHorse
     horse_id: str | None = None

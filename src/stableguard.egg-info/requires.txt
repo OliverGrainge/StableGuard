@@ -1,5 +1,11 @@
 fastapi
+open-clip-torch
+pillow
 pydantic
+timm
+torch
+transformers
+ultralytics
 uvicorn
 redis
 python-multipart

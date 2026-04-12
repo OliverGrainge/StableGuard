@@ -6,7 +6,12 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi",
+    "open-clip-torch",
+    "pillow",
     "pydantic",
+    "timm",
+    "torch",
+    "ultralytics",
     "uvicorn",
     "redis",
     "python-multipart",

@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>StableGuard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f5f5f5; color: #333; }
+
+    .container { max-width: 960px; margin: 0 auto; padding: 2rem; }
+
+    /* Header + tabs */
+    header { background: #fff; border-bottom: 1px solid #e5e7eb; padding: 0 2rem; }
+    header h1 { padding: 1.2rem 0 0; font-size: 1.4rem; }
+    .tabs { display: flex; gap: 0; margin-top: 1rem; }
+    .tab { padding: 0.6rem 1.5rem; cursor: pointer; font-weight: 600; font-size: 0.9rem; color: #666; border-bottom: 2px solid transparent; }
+    .tab:hover { color: #333; }
+    .tab.active { color: #2563eb; border-bottom-color: #2563eb; }
+
+    .tab-content { display: none; }
+    .tab-content.active { display: block; }
+
+    /* Stable tab */
+    .add-form { background: #fff; padding: 1.5rem; border-radius: 8px; margin-bottom: 2rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    .add-form form { display: flex; gap: 1rem; align-items: flex-end; flex-wrap: wrap; }
+    .add-form label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.85rem; font-weight: 600; }
+    .add-form input { padding: 0.5rem; border: 1px solid #ccc; border-radius: 4px; font-size: 0.9rem; }
+    .add-form button { padding: 0.5rem 1.2rem; background: #2563eb; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 0.9rem; }
+    .add-form button:hover { background: #1d4ed8; }
+
+    .profiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 1rem; }
+    .profile-card { background: #fff; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    .profile-card img { width: 100%; height: 180px; object-fit: cover; }
+    .profile-card .info { padding: 1rem; display: flex; justify-content: space-between; align-items: center; }
+    .profile-card .name { font-weight: 600; }
+    .profile-card .id { font-size: 0.75rem; color: #888; }
+    .btn-delete { padding: 0.3rem 0.8rem; background: #ef4444; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 0.8rem; }
+    .btn-delete:hover { background: #dc2626; }
+
+    /* Monitoring tab */
+    h2 { font-size: 1.1rem; margin-bottom: 1rem; }
+
+    .controls { background: #fff; padding: 1rem 1.5rem; border-radius: 8px; margin-bottom: 1.5rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1); display: flex; gap: 1.5rem; align-items: center; flex-wrap: wrap; }
+    .controls label { font-size: 0.85rem; font-weight: 600; display: flex; align-items: center; gap: 0.4rem; }
+    .controls select, .controls input { padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px; font-size: 0.9rem; }
+
+    .chart-panel { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    .chart-container { position: relative; height: 350px; }
+    .no-data { text-align: center; color: #888; padding: 3rem 0; }
+    .placeholder { text-align: center; color: #aaa; padding: 4rem 0; }
+
+    /* Detections tab */
+    .detection-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1rem; }
+    .detection-card { background: #fff; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    .detection-card img { width: 100%; height: 220px; object-fit: cover; }
+    .detection-card .meta { padding: 0.8rem 1rem; font-size: 0.85rem; }
+    .detection-card .meta .row { display: flex; justify-content: space-between; margin-bottom: 0.3rem; }
+    .detection-card .meta .label { color: #888; }
+    .detection-card .meta .value { font-weight: 600; }
+    .badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 3px; font-size: 0.75rem; font-weight: 600; color: #fff; }
+    .badge-behaviour { background: #2563eb; }
+    .badge-id { background: #10b981; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>StableGuard</h1>
+    <div class="tabs">
+      <div class="tab active" data-tab="stable">Stable</div>
+      <div class="tab" data-tab="monitoring">Monitoring</div>
+      <div class="tab" data-tab="detections">Detections</div>
+    </div>
+  </header>
+
+  <!-- Stable Tab -->
+  <div class="container tab-content active" id="tab-stable">
+    <div class="add-form">
+      <h2>Add Horse</h2>
+      <form id="addForm">
+        <label>Name <input type="text" id="horseName" required></label>
+        <label>Photo <input type="file" id="horsePhoto" accept="image/*" required></label>
+        <button type="submit">Add</button>
+      </form>
+    </div>
+
+    <h2>Registered Horses</h2>
+    <div class="profiles" id="profiles"></div>
+  </div>
+
+  <!-- Monitoring Tab -->
+  <div class="container tab-content" id="tab-monitoring">
+    <div class="controls">
+      <label>Horse
+        <select id="horseSelect"><option value="">Select a horse</option></select>
+      </label>
+      <label>Period
+        <select id="periodSelect">
+          <option value="1">Last 1 hour</option>
+          <option value="6">Last 6 hours</option>
+          <option value="12">Last 12 hours</option>
+          <option value="24" selected>Last 24 hours</option>
+          <option value="48">Last 48 hours</option>
+          <option value="168">Last 7 days</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="chart-panel">
+      <h2 id="chartTitle">Activity</h2>
+      <div class="chart-container">
+        <canvas id="activityChart"></canvas>
+      </div>
+      <div class="placeholder" id="placeholder">Select a horse to view activity.</div>
+      <div class="no-data" id="noData" style="display:none;">No activity recorded in this period.</div>
+    </div>
+  </div>
+
+  <!-- Detections Tab -->
+  <div class="container tab-content" id="tab-detections">
+    <h2>Recent Detections</h2>
+    <div class="detection-grid" id="detectionGrid"></div>
+    <div class="no-data" id="noDetections" style="display:none;">No detections yet.</div>
+  </div>
+
+  <script>
+    let chart = null;
+
+    // --- Tab switching ---
+    document.querySelectorAll(".tab").forEach(tab => {
+      tab.addEventListener("click", () => {
+        document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+        document.querySelectorAll(".tab-content").forEach(c => c.classList.remove("active"));
+        tab.classList.add("active");
+        document.getElementById("tab-" + tab.dataset.tab).classList.add("active");
+        if (tab.dataset.tab === "monitoring") loadHorseSelect();
+        if (tab.dataset.tab === "detections") loadDetections();
+      });
+    });
+
+    // --- Stable tab ---
+    async function loadProfiles() {
+      const res = await fetch("/horse_profiles");
+      const profiles = await res.json();
+      const container = document.getElementById("profiles");
+      container.innerHTML = "";
+      profiles.forEach(p => {
+        const card = document.createElement("div");
+        card.className = "profile-card";
+        const imgSrc = p.photo_path ? "/photos/" + p.photo_path.split("/").pop() : "";
+        card.innerHTML = `
+          ${imgSrc ? `<img src="${imgSrc}" alt="${p.name}">` : ""}
+          <div class="info">
+            <div>
+              <div class="name">${p.name}</div>
+              <div class="id">${p.horse_id}</div>
+            </div>
+            <button class="btn-delete" onclick="deleteProfile('${p.horse_id}')">Delete</button>
+          </div>
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    document.getElementById("addForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = document.getElementById("horseName").value;
+      const photo = document.getElementById("horsePhoto").files[0];
+      const fd = new FormData();
+      fd.append("name", name);
+      fd.append("file", photo);
+      await fetch("/add_horse_profile", { method: "POST", body: fd });
+      document.getElementById("addForm").reset();
+      loadProfiles();
+    });
+
+    async function deleteProfile(horseId) {
+      await fetch(`/remove_horse_profile/${horseId}`, { method: "DELETE" });
+      loadProfiles();
+    }
+
+    // --- Monitoring tab ---
+    async function loadHorseSelect() {
+      const res = await fetch("/horse_profiles");
+      const profiles = await res.json();
+      const select = document.getElementById("horseSelect");
+      const current = select.value;
+      select.innerHTML = '<option value="">Select a horse</option>';
+      profiles.forEach(p => {
+        const opt = document.createElement("option");
+        opt.value = p.horse_id;
+        opt.textContent = p.name;
+        select.appendChild(opt);
+      });
+      if (current) select.value = current;
+    }
+
+    document.getElementById("horseSelect").addEventListener("change", loadActivity);
+    document.getElementById("periodSelect").addEventListener("change", loadActivity);
+
+    async function loadActivity() {
+      const horseId = document.getElementById("horseSelect").value;
+      const hours = parseInt(document.getElementById("periodSelect").value);
+      const horseName = document.getElementById("horseSelect").selectedOptions[0]?.textContent || "";
+      const canvas = document.getElementById("activityChart");
+      const noData = document.getElementById("noData");
+      const placeholder = document.getElementById("placeholder");
+
+      if (!horseId) {
+        placeholder.style.display = "block";
+        noData.style.display = "none";
+        canvas.style.display = "none";
+        if (chart) { chart.destroy(); chart = null; }
+        document.getElementById("chartTitle").textContent = "Activity";
+        return;
+      }
+
+      placeholder.style.display = "none";
+      const res = await fetch(`/activity/${horseId}?hours=${hours}`);
+      const data = await res.json();
+
+      const periodLabel = document.getElementById("periodSelect").selectedOptions[0].textContent;
+      document.getElementById("chartTitle").textContent = `${horseName} - ${periodLabel}`;
+
+      if (!data.records || data.records.length === 0) {
+        noData.style.display = "block";
+        canvas.style.display = "none";
+        if (chart) { chart.destroy(); chart = null; }
+        return;
+      }
+
+      noData.style.display = "none";
+      canvas.style.display = "block";
+
+      // Colour map for behaviours
+      const colorMap = {
+        eating: "#10b981",
+        standing: "#2563eb",
+        walking: "#f59e0b",
+        trotting: "#f97316",
+        lying_down: "#8b5cf6",
+        rolling: "#ec4899",
+        unknown: "#6b7280",
+      };
+
+      // Group records by behaviour into datasets
+      const behaviours = [...new Set(data.records.map(r => r.behaviour || "unknown"))];
+      const allBehaviours = ["eating", "standing", "walking", "trotting", "lying_down", "rolling", "unknown"];
+
+      const datasets = behaviours.map(b => ({
+        label: b,
+        data: data.records
+          .filter(r => (r.behaviour || "unknown") === b)
+          .map(r => ({ x: new Date(r.timestamp), y: b })),
+        backgroundColor: colorMap[b] || "#6b7280",
+        pointRadius: 8,
+        pointHoverRadius: 10,
+      }));
+
+      const since = new Date(Date.now() - hours * 3600000);
+
+      if (chart) chart.destroy();
+      chart = new Chart(canvas, {
+        type: "scatter",
+        data: { datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            x: {
+              type: "time",
+              min: since,
+              max: new Date(),
+              time: { tooltipFormat: "MMM d, HH:mm" },
+              title: { display: true, text: "Time" },
+            },
+            y: {
+              type: "category",
+              labels: allBehaviours.filter(b => behaviours.includes(b)),
+              title: { display: true, text: "Behaviour" },
+            },
+          },
+          plugins: {
+            legend: { position: "bottom" },
+            tooltip: {
+              callbacks: {
+                label: ctx => `${ctx.dataset.label} at ${ctx.raw.x.toLocaleTimeString()}`,
+              },
+            },
+          },
+        },
+      });
+    }
+
+    // --- Detections tab ---
+    async function loadDetections() {
+      const res = await fetch("/detections?limit=20");
+      const detections = await res.json();
+      const grid = document.getElementById("detectionGrid");
+      const noDetections = document.getElementById("noDetections");
+
+      if (!detections.length) {
+        grid.innerHTML = "";
+        noDetections.style.display = "block";
+        return;
+      }
+
+      noDetections.style.display = "none";
+      grid.innerHTML = "";
+      detections.forEach(d => {
+        const card = document.createElement("div");
+        card.className = "detection-card";
+        const ts = new Date(d.timestamp).toLocaleString();
+        card.innerHTML = `
+          <img src="/detection/${d.frame_id}/image" alt="detection">
+          <div class="meta">
+            <div class="row">
+              <span class="label">Time</span>
+              <span class="value">${ts}</span>
+            </div>
+            <div class="row">
+              <span class="label">Camera</span>
+              <span class="value">${d.camera_id}</span>
+            </div>
+            <div class="row">
+              <span class="label">Identity</span>
+              <span class="badge badge-id">${d.horse_id || "unknown"}</span>
+            </div>
+            <div class="row">
+              <span class="label">Behaviour</span>
+              <span class="badge badge-behaviour">${d.behaviour || "unknown"}</span>
+            </div>
+          </div>
+        `;
+        grid.appendChild(card);
+      });
+    }
+
+    loadProfiles();
+  </script>
+</body>
+</html>

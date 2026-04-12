@@ -6,12 +6,30 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
+import ast
+import io
+
 from fastapi import FastAPI, UploadFile, Form, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from PIL import Image, ImageDraw, ImageFont
 import uvicorn
 
-from stableguard.database import add_profile, get_profiles, get_recent_activity, init_db, remove_profile
+from ultralytics import YOLO
+
+from stableguard.database import (
+    add_profile, get_detection, get_detections, get_profiles,
+    get_recent_activity, init_db, remove_profile,
+)
+
+HORSE_CLASS_ID = 17
+_yolo = None
+
+def _get_yolo():
+    global _yolo
+    if _yolo is None:
+        _yolo = YOLO("yolov8n.pt")
+    return _yolo
 from stableguard.schemas import FrameRecord
 from stableguard.task_queue import submit
 
@@ -52,7 +70,17 @@ async def add_horse_profile(name: str = Form(...), file: UploadFile = Form(...))
 
     PROFILE_DIR.mkdir(parents=True, exist_ok=True)
     photo_path = str(PROFILE_DIR / f"{horse_id}.jpg")
-    Path(photo_path).write_bytes(await file.read())
+    raw_bytes = await file.read()
+
+    # Crop to horse bounding box if detected
+    img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+    results = _get_yolo()(img, verbose=False)
+    for box in results[0].boxes:
+        if int(box.cls) == HORSE_CLASS_ID:
+            x1, y1, x2, y2 = box.xyxy[0].tolist()
+            img = img.crop((int(x1), int(y1), int(x2), int(y2)))
+            break
+    img.save(photo_path)
 
     add_profile(horse_id, name, photo_path)
     return {"horse_id": horse_id, "name": name}
@@ -85,6 +113,54 @@ async def horse_activity(horse_id: str, hours: int = 24):
     since = datetime.now() - timedelta(hours=hours)
     records = get_recent_activity(horse_id, since.isoformat())
     return {"horse_id": horse_id, "hours": hours, "since": since.isoformat(), "records": records}
+
+
+@app.get("/detections")
+async def list_detections(limit: int = 20):
+    """Return recent detections."""
+    return get_detections(limit)
+
+
+@app.get("/detection/{frame_id}/image")
+async def detection_image(frame_id: str):
+    """Return the frame with bounding box, identity, and behaviour drawn on."""
+    det = get_detection(frame_id)
+    if not det:
+        raise HTTPException(status_code=404, detail="Detection not found")
+
+    img = Image.open(det["frame_path"]).convert("RGB")
+    draw = ImageDraw.Draw(img)
+
+    if det["horse_bounding_box"]:
+        bbox = ast.literal_eval(det["horse_bounding_box"])
+        x1, y1, x2, y2 = bbox
+        draw.rectangle([x1, y1, x2, y2], outline="#10b981", width=3)
+
+        label_parts = []
+        if det["horse_id"]:
+            label_parts.append(det["horse_id"])
+        if det["behaviour"]:
+            label_parts.append(det["behaviour"])
+        label = " | ".join(label_parts)
+
+        if label:
+            try:
+                font = ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", 16)
+            except OSError:
+                font = ImageFont.load_default()
+            text_bbox = draw.textbbox((x1, y1), label, font=font)
+            draw.rectangle([text_bbox[0] - 2, text_bbox[1] - 2, text_bbox[2] + 2, text_bbox[3] + 2], fill="#10b981")
+            draw.text((x1, y1), label, fill="white", font=font)
+
+    if det["head_bounding_box"] and det["head_bounding_box"] != "None":
+        head_bbox = ast.literal_eval(det["head_bounding_box"])
+        hx1, hy1, hx2, hy2 = head_bbox
+        draw.rectangle([hx1, hy1, hx2, hy2], outline="#f59e0b", width=2)
+
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG")
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="image/jpeg")
 
 
 @app.get("/")
