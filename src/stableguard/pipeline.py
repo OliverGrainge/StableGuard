@@ -6,7 +6,7 @@ import torch
 import torch.nn.functional as F
 from PIL import Image
 from timm.data import create_transform, resolve_data_config
-from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor
+from transformers import Owlv2ForObjectDetection, Owlv2Processor
 from ultralytics import YOLO
 
 from stableguard.database import get_profiles, write_record
@@ -52,12 +52,12 @@ class DetectHorse(Step):
 
 
 class DetectHorseHead(Step):
-    """Detect horse head using Grounding DINO zero-shot detection."""
+    """Detect horse head using OWLv2 zero-shot detection."""
 
     def __init__(self):
-        model_id = "IDEA-Research/grounding-dino-base"
-        self.processor = AutoProcessor.from_pretrained(model_id)
-        self.model = AutoModelForZeroShotObjectDetection.from_pretrained(model_id)
+        model_id = "google/owlv2-base-patch16-ensemble"
+        self.processor = Owlv2Processor.from_pretrained(model_id)
+        self.model = Owlv2ForObjectDetection.from_pretrained(model_id)
         self.model.eval()
 
     def run(self, record: FrameRecord) -> FrameRecord:
@@ -65,16 +65,18 @@ class DetectHorseHead(Step):
         if record.horse_bounding_box:
             img = img.crop(record.horse_bounding_box)
 
-        inputs = self.processor(images=img, text="horse head.", return_tensors="pt")
+        inputs = self.processor(
+            text=[["horse head"]], images=img, return_tensors="pt",
+        )
         with torch.no_grad():
             outputs = self.model(**inputs)
 
+        target_sizes = torch.tensor([img.size[::-1]])
         results = self.processor.post_process_grounded_object_detection(
-            outputs, inputs["input_ids"], threshold=0.3, target_sizes=[img.size[::-1]],
+            outputs, threshold=0.1, target_sizes=target_sizes,
         )[0]
 
         if len(results["boxes"]) > 0:
-            # Pick highest confidence detection
             best = results["scores"].argmax().item()
             x1, y1, x2, y2 = results["boxes"][best].tolist()
 
