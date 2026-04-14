@@ -130,7 +130,9 @@ class IdentifyHorse(Step):
             return record
 
         img = Image.open(record.frame_path).convert("RGB")
-        if record.horse_bounding_box:
+        if record.head_bounding_box:
+            img = img.crop(record.head_bounding_box)
+        elif record.horse_bounding_box:
             img = img.crop(record.horse_bounding_box)
 
         query = self._embed(img)
@@ -138,7 +140,7 @@ class IdentifyHorse(Step):
         best_idx = similarities.argmax().item()
         best_score = similarities[best_idx].item()
 
-        if best_score >= 0.2:
+        if best_score >= 0.0:
             record.horse_id = self.profiles[best_idx].horse_id
             print(f"[IdentifyHorse] Matched: {record.horse_id} (score={best_score:.3f})")
         else:

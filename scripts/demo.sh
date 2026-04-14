@@ -27,6 +27,7 @@ echo "Package installed"
 
 # --- Start services ---
 redis-server --daemonize yes
+redis-cli FLUSHDB > /dev/null 2>&1
 echo "Redis started"
 
 python -m stableguard.worker &

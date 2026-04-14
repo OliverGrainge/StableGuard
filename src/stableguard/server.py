@@ -15,6 +15,8 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageFont
 import uvicorn
 
+import torch
+from transformers import Owlv2ForObjectDetection, Owlv2Processor
 from ultralytics import YOLO
 
 from stableguard.database import (
@@ -24,12 +26,23 @@ from stableguard.database import (
 
 HORSE_CLASS_ID = 17
 _yolo = None
+_owl_model = None
+_owl_processor = None
 
 def _get_yolo():
     global _yolo
     if _yolo is None:
         _yolo = YOLO("yolov8n.pt")
     return _yolo
+
+def _get_owl():
+    global _owl_model, _owl_processor
+    if _owl_model is None:
+        model_id = "google/owlv2-base-patch16-ensemble"
+        _owl_processor = Owlv2Processor.from_pretrained(model_id)
+        _owl_model = Owlv2ForObjectDetection.from_pretrained(model_id)
+        _owl_model.eval()
+    return _owl_model, _owl_processor
 from stableguard.schemas import FrameRecord
 from stableguard.task_queue import submit
 
@@ -72,7 +85,7 @@ async def add_horse_profile(name: str = Form(...), file: UploadFile = Form(...))
     photo_path = str(PROFILE_DIR / f"{horse_id}.jpg")
     raw_bytes = await file.read()
 
-    # Crop to horse bounding box if detected
+    # Crop to horse, then to head bounding box for identification
     img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
     results = _get_yolo()(img, verbose=False)
     for box in results[0].boxes:
@@ -80,6 +93,21 @@ async def add_horse_profile(name: str = Form(...), file: UploadFile = Form(...))
             x1, y1, x2, y2 = box.xyxy[0].tolist()
             img = img.crop((int(x1), int(y1), int(x2), int(y2)))
             break
+
+    # Detect head within the (possibly cropped) image
+    owl_model, owl_processor = _get_owl()
+    inputs = owl_processor(text=[["horse head"]], images=img, return_tensors="pt")
+    with torch.no_grad():
+        outputs = owl_model(**inputs)
+    target_sizes = torch.tensor([img.size[::-1]])
+    head_results = owl_processor.post_process_grounded_object_detection(
+        outputs, threshold=0.1, target_sizes=target_sizes,
+    )[0]
+    if len(head_results["boxes"]) > 0:
+        best = head_results["scores"].argmax().item()
+        hx1, hy1, hx2, hy2 = head_results["boxes"][best].tolist()
+        img = img.crop((int(hx1), int(hy1), int(hx2), int(hy2)))
+
     img.save(photo_path)
 
     add_profile(horse_id, name, photo_path)
