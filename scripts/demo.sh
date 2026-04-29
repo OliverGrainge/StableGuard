@@ -3,7 +3,7 @@
 # Usage: ./scripts/demo.sh
 # Press Ctrl+C to stop.
 
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -11,6 +11,16 @@ cd "$ROOT"
 
 HOST="http://localhost:8000"
 IMG="$ROOT/assets/images"
+
+timestamp_hours_ago() {
+    python - "$1" <<'PY'
+from datetime import datetime, timedelta
+import sys
+
+hours_ago = int(sys.argv[1])
+print((datetime.now() - timedelta(hours=hours_ago)).strftime("%Y-%m-%dT%H:%M:%S"))
+PY
+}
 
 # --- Activate venv ---
 if [ -f ".venv/bin/activate" ]; then
@@ -22,8 +32,12 @@ echo "=== Resetting ==="
 ./reset.sh
 
 # --- Install ---
-pip install -e . > /dev/null 2>&1
+echo "Installing package (this can take a while on first run)..."
+pip install -e . >/dev/null
 echo "Package installed"
+
+# --- Download models ---
+./scripts/download_models.sh
 
 # --- Start services ---
 redis-server --daemonize yes
@@ -51,16 +65,26 @@ trap cleanup EXIT
 
 # Wait for server to be ready
 echo "Waiting for server..."
+READY=0
 for i in $(seq 1 30); do
-    curl -s "$HOST/horse_profiles" > /dev/null 2>&1 && break
+    if curl -s "$HOST/horse_profiles" > /dev/null 2>&1; then
+        READY=1
+        break
+    fi
     sleep 1
 done
+if [ "$READY" -ne 1 ]; then
+    echo "Server did not become ready within 30 seconds"
+    exit 1
+fi
 
 # --- Add horses ---
 echo ""
 echo "=== Adding horse profiles ==="
+echo "Adding Phillip..."
 curl -s -X POST "$HOST/add_horse_profile" -F "name=Phillip" -F "file=@$IMG/phillip1.png"
 echo
+echo "Adding Kenny..."
 curl -s -X POST "$HOST/add_horse_profile" -F "name=Kenny" -F "file=@$IMG/kenny1.png"
 echo
 
@@ -73,7 +97,7 @@ CAMERAS=("cam01" "cam02")
 
 COUNT=0
 for hours_ago in 23 20 18 16 14 12 10 8 6 5 4 3 2 1 0; do
-    ts=$(date -v-${hours_ago}H "+%Y-%m-%dT%H:%M:%S")
+    ts="$(timestamp_hours_ago "$hours_ago")"
     img="${IMAGES[$((COUNT % ${#IMAGES[@]}))]}"
     cam="${CAMERAS[$((COUNT % ${#CAMERAS[@]}))]}"
 

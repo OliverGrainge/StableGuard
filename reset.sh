@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Remove the database and uploaded files to start fresh.
 
-source .env 2>/dev/null
+set -euo pipefail
+
+if [ -f .env ]; then
+    source .env
+fi
 
 DB_PATH="${STABLEGUARD_DB_PATH:-data/stableguard.db}"
 DATA_DIR="${STABLEGUARD_DATA_DIR:-data/object}"
