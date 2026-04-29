@@ -7,6 +7,8 @@ Description-Content-Type: text/markdown
 Requires-Dist: fastapi
 Requires-Dist: open-clip-torch
 Requires-Dist: pillow
+Requires-Dist: langchain-core
+Requires-Dist: langchain-openai
 Requires-Dist: pydantic
 Requires-Dist: timm
 Requires-Dist: torch

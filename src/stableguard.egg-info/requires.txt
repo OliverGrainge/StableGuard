@@ -1,6 +1,8 @@
 fastapi
 open-clip-torch
 pillow
+langchain-core
+langchain-openai
 pydantic
 timm
 torch

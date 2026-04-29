@@ -13,6 +13,12 @@ if [ -f ".venv/bin/activate" ]; then
     source .venv/bin/activate
 fi
 
+if [ -f ".env" ]; then
+    set -a
+    source .env
+    set +a
+fi
+
 echo "Pre-downloading StableGuard models..."
 
 python - <<'PY'
@@ -47,5 +53,16 @@ open_clip.create_model_and_transforms(
     pretrained="laion2b_s34b_b79k",
 )
 PY
+
+if command -v lms >/dev/null 2>&1; then
+    if [ -n "${LM_STUDIO_MODEL:-}" ]; then
+        echo "Downloading LM Studio model: $LM_STUDIO_MODEL"
+        lms get -y "$LM_STUDIO_MODEL"
+    else
+        echo "LM_STUDIO_MODEL is not set; skipping LM Studio download."
+    fi
+else
+    echo "lms is not installed; skipping LM Studio download."
+fi
 
 echo "Model downloads complete."

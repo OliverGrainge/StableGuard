@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Full demo: reset, start server, add horses, send frames.
+# Full demo: reset, start the service stack, add horses, send frames.
 # Usage: ./scripts/demo.sh
 # Press Ctrl+C to stop.
 
@@ -11,6 +11,11 @@ cd "$ROOT"
 
 HOST="http://localhost:8000"
 IMG="$ROOT/assets/images"
+
+# Use repo-local demo state so the script does not depend on external paths
+# in .env being writable.
+export STABLEGUARD_DB_PATH="$ROOT/data/stableguard.db"
+export STABLEGUARD_DATA_DIR="$ROOT/data/object"
 
 timestamp_hours_ago() {
     python - "$1" <<'PY'
@@ -31,34 +36,16 @@ fi
 echo "=== Resetting ==="
 ./reset.sh
 
-# --- Install ---
-echo "Installing package (this can take a while on first run)..."
-pip install -e . >/dev/null
-echo "Package installed"
-
-# --- Download models ---
-./scripts/download_models.sh
-
 # --- Start services ---
-redis-server --daemonize yes
-redis-cli FLUSHDB > /dev/null 2>&1
-echo "Redis started"
-
-python -m stableguard.worker &
-WORKER_PID=$!
-echo "Worker started (PID $WORKER_PID)"
-
-python -m stableguard.server &
+./server.sh &
 SERVER_PID=$!
-echo "Server started (PID $SERVER_PID)"
+echo "Service stack started (PID $SERVER_PID)"
 
 # Clean up on exit
 cleanup() {
     echo ""
     echo "=== Shutting down ==="
     kill $SERVER_PID 2>/dev/null
-    kill $WORKER_PID 2>/dev/null
-    redis-cli shutdown 2>/dev/null
     echo "Done."
 }
 trap cleanup EXIT

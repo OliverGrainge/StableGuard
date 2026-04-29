@@ -1,13 +1,20 @@
 from abc import ABC, abstractmethod
+import base64
+import json
+import io
+import os
 
 import open_clip
 import timm
 import torch
 import torch.nn.functional as F
 from PIL import Image
+from langchain_core.messages import HumanMessage
+from langchain_openai import ChatOpenAI
 from timm.data import create_transform, resolve_data_config
 from transformers import Owlv2ForObjectDetection, Owlv2Processor
 from ultralytics import YOLO
+from pydantic import BaseModel, Field
 
 from stableguard.database import get_profiles, write_record
 from stableguard.schemas import Behaviour, FrameRecord, HorseProfile
@@ -149,51 +156,135 @@ class IdentifyHorse(Step):
         return record
 
 
-class ClassifyBehaviour(Step):
-    """Classify horse behaviour using CLIP zero-shot classification."""
 
-    PROMPTS = {
-        Behaviour.EATING: "a horse eating grass or hay",
-        Behaviour.STANDING: "a horse standing still",
-        Behaviour.WALKING: "a horse walking",
-        Behaviour.TROTTING: "a horse trotting or running",
-        Behaviour.LYING_DOWN: "a horse lying down on the ground",
-        Behaviour.ROLLING: "a horse rolling on its back",
-        Behaviour.DRINKING: "a horse drinking water",
-    }
+class BehaviourResult(BaseModel):
+    behaviour: Behaviour = Field(
+        description=(
+            "One of: eating, drinking, standing, walking, trotting, "
+            "lying_down, rolling, unknown"
+        )
+    )
+    confidence: float = Field(ge=0.0, le=1.0)
+    reasoning: str = Field(
+        description="Brief visual evidence for the classification."
+    )
+
+
+class ClassifyBehaviourLLM(Step):
+    """Classify horse behaviour using a local vision LLM via LM Studio."""
 
     def __init__(self):
-        self.model, _, self.preprocess = open_clip.create_model_and_transforms(
-            "ViT-B-32", pretrained="laion2b_s34b_b79k",
+        self.llm = ChatOpenAI(
+            model=os.environ["LM_STUDIO_MODEL"],
+            base_url=os.environ["LM_STUDIO_URL"],
+            api_key="lm-studio",
+            temperature=0,
         )
-        self.model.eval()
-        self.tokenizer = open_clip.get_tokenizer("ViT-B-32")
 
-        self.behaviours = list(self.PROMPTS.keys())
-        tokens = self.tokenizer(list(self.PROMPTS.values()))
-        with torch.no_grad():
-            self.text_embeddings = self.model.encode_text(tokens)
-            self.text_embeddings = F.normalize(self.text_embeddings, dim=-1)
+    def _image_to_data_url(self, img: Image.Image) -> str:
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG")
+        b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+        return f"data:image/jpeg;base64,{b64}"
+
+    def _parse_result(self, response) -> BehaviourResult | None:
+        """Best-effort parse for OpenAI-compatible local models.
+
+        LangChain's native structured-output path depends on backend-specific
+        metadata (`parsed` / `refusal`) that LM Studio does not always provide.
+        This fallback accepts either a parsed payload in `additional_kwargs` or
+        a JSON object in the message content.
+        """
+
+        parsed = response.additional_kwargs.get("parsed")
+        if parsed is not None:
+            if isinstance(parsed, BehaviourResult):
+                return parsed
+            if isinstance(parsed, dict):
+                return BehaviourResult.model_validate(parsed)
+
+        content = response.content
+        if isinstance(content, list):
+            content = "".join(
+                part.get("text", "") for part in content if isinstance(part, dict)
+            )
+        if not isinstance(content, str):
+            return None
+
+        content = content.strip()
+        if not content:
+            return None
+
+        try:
+            return BehaviourResult.model_validate_json(content)
+        except Exception:
+            start = content.find("{")
+            end = content.rfind("}")
+            if start == -1 or end == -1 or end <= start:
+                return None
+            try:
+                return BehaviourResult.model_validate(
+                    json.loads(content[start : end + 1])
+                )
+            except Exception:
+                return None
 
     def run(self, record: FrameRecord) -> FrameRecord:
         img = Image.open(record.frame_path).convert("RGB")
+
         if record.horse_bounding_box:
             img = img.crop(record.horse_bounding_box)
 
-        tensor = self.preprocess(img).unsqueeze(0)
-        with torch.no_grad():
-            image_emb = self.model.encode_image(tensor)
-            image_emb = F.normalize(image_emb, dim=-1)
+        data_url = self._image_to_data_url(img)
 
-        similarities = (image_emb @ self.text_embeddings.T).squeeze(0)
-        best_idx = similarities.argmax().item()
-        record.behaviour = self.behaviours[best_idx]
-        print(f"[ClassifyBehaviour] {record.behaviour} (score={similarities[best_idx].item():.3f})")
+        msg = HumanMessage(
+            content=[
+                {
+                    "type": "text",
+                    "text": (
+                        "Classify the horse's behaviour in this image.\n\n"
+                        "You must choose exactly one of these values:\n"
+                        "- eating: a horse eating grass or hay\n"
+                        "- standing: a horse standing still\n"
+                        "- walking: a horse walking\n"
+                        "- trotting: a horse trotting or running\n"
+                        "- lying_down: a horse lying down on the ground\n"
+                        "- rolling: a horse rolling on its back\n"
+                        "- drinking: a horse drinking water\n"
+                        "Return a JSON object with keys behaviour, confidence, and reasoning. "
+                        "Do not include any extra text."
+                    ),
+                },
+                {
+                    "type": "image_url",
+                    "image_url": {"url": data_url},
+                },
+            ]
+        )
+
+        try:
+            response = self.llm.invoke([msg])
+            result = self._parse_result(response)
+            if result is None:
+                raise ValueError(f"Could not parse behaviour result from: {response!r}")
+
+            record.behaviour = result.behaviour
+
+            print(
+                f"[ClassifyBehaviourLLM] {record.behaviour} "
+                f"(confidence={result.confidence:.2f}) — {result.reasoning}"
+            )
+
+        except Exception as e:
+            print(f"[ClassifyBehaviourLLM] Failed to classify behaviour: {e}")
+            record.behaviour = Behaviour.UNKNOWN
+
         return record
 
 
+
 # Ordered list of stages — add, remove, or reorder here
-STAGES = [DetectHorse(), DetectHorseHead(), IdentifyHorse(), ClassifyBehaviour()]
+STAGES = [DetectHorse(), DetectHorseHead(), IdentifyHorse(), ClassifyBehaviourLLM()]
 
 
 def process(record: FrameRecord):
